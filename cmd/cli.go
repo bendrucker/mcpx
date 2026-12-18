@@ -1,4 +1,4 @@
-package main
+package cmd
 
 import (
 	"bytes"
@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
+	"slices"
 	"strings"
 
+	"github.com/bendrucker/mcpx/internal/cache"
+	"github.com/bendrucker/mcpx/internal/schema"
 	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
@@ -27,9 +29,9 @@ var builtin = map[string]bool{"tools": true, "help": true, "completion": true, "
 // be set with --input.
 var noFlag = map[string]bool{"help": true}
 
-func newRoot(name string, entry *cacheEntry, session *mcp.ClientSession, co *callOptions, sys system) *cobra.Command {
+func newRoot(name string, entry *cache.Entry, session *mcp.ClientSession, co *callOptions, sys system) *cobra.Command {
 	if entry == nil {
-		entry = &cacheEntry{}
+		entry = &cache.Entry{}
 	}
 	root := &cobra.Command{
 		Use:              name + " [CALL OPTION...] TOOL [FLAG...]",
@@ -66,7 +68,7 @@ func newRoot(name string, entry *cacheEntry, session *mcp.ClientSession, co *cal
 	for i, t := range entry.Tools {
 		names[i] = t.Name
 	}
-	commands := aliases(names, reserved)
+	commands := schema.Aliases(names, reserved)
 	for _, t := range entry.Tools {
 		root.AddCommand(toolCommand(t, commands[t.Name], session, co, sys))
 	}
@@ -91,16 +93,16 @@ func fixedCompletion(values ...string) cobra.CompletionFunc {
 
 // toolFlags returns a tool's parameters and the flag name of each, by property name.
 // Properties in noFlag have no flag name.
-func toolFlags(t *mcp.Tool) ([]param, map[string]string) {
-	schema, _ := t.InputSchema.(map[string]any)
-	ps := params(schema)
+func toolFlags(t *mcp.Tool) ([]schema.Param, map[string]string) {
+	inputSchema, _ := t.InputSchema.(map[string]any)
+	ps := schema.Params(inputSchema)
 	var names []string
 	for _, p := range ps {
-		if !noFlag[p.name] {
-			names = append(names, p.name)
+		if !noFlag[p.Name] {
+			names = append(names, p.Name)
 		}
 	}
-	return ps, aliases(names, noFlag)
+	return ps, schema.Aliases(names, noFlag)
 }
 
 func toolCommand(t *mcp.Tool, use string, session *mcp.ClientSession, co *callOptions, sys system) *cobra.Command {
@@ -117,22 +119,22 @@ func toolCommand(t *mcp.Tool, use string, session *mcp.ClientSession, co *callOp
 	cmd.SetFlagErrorFunc(flagError)
 
 	ps, flagNames := toolFlags(t)
-	var values []*value
+	var values []*schema.Value
 	fs := cmd.Flags()
 	for _, p := range ps {
-		flag, ok := flagNames[p.name]
+		flag, ok := flagNames[p.Name]
 		if !ok {
 			continue
 		}
-		v := &value{param: p}
+		v := &schema.Value{Param: p}
 		values = append(values, v)
 		addFlag(fs, flag, v, false)
-		if flag != p.name && fs.Lookup(p.name) == nil {
-			addFlag(fs, p.name, v, true)
+		if flag != p.Name && fs.Lookup(p.Name) == nil {
+			addFlag(fs, p.Name, v, true)
 		}
 		completion := cobra.NoFileCompletions
-		if len(p.enum) > 0 {
-			completion = fixedCompletion(p.enum...)
+		if len(p.Enum) > 0 {
+			completion = fixedCompletion(p.Enum...)
 		}
 		_ = cmd.RegisterFlagCompletionFunc(flag, completion)
 	}
@@ -146,12 +148,12 @@ func toolCommand(t *mcp.Tool, use string, session *mcp.ClientSession, co *callOp
 			return usageError{err}
 		}
 		for _, v := range values {
-			if v.set {
-				input[v.param.name] = v.json()
+			if value, ok := v.Get(); ok {
+				input[v.Param.Name] = value
 			}
 		}
-		schema, _ := t.InputSchema.(map[string]any)
-		if co.all && !hasProperty(schema, "cursor") {
+		inputSchema, _ := t.InputSchema.(map[string]any)
+		if co.all && !hasProperty(inputSchema, "cursor") {
 			return usageError{fmt.Errorf("--all: %s takes no cursor", t.Name)}
 		}
 		return call(cmd.Context(), session, t.Name, input, *co, sys.stdout)
@@ -159,9 +161,9 @@ func toolCommand(t *mcp.Tool, use string, session *mcp.ClientSession, co *callOp
 	return cmd
 }
 
-func addFlag(fs *pflag.FlagSet, name string, v *value, hidden bool) {
-	fs.Var(v, name, oneLine(v.param.usage()))
-	if v.param.kind == kindBoolean && !v.param.array {
+func addFlag(fs *pflag.FlagSet, name string, v *schema.Value, hidden bool) {
+	fs.Var(v, name, oneLine(v.Param.Usage()))
+	if v.Param.Kind == schema.Boolean && !v.Param.Array {
 		fs.Lookup(name).NoOptDefVal = "true"
 	}
 	if hidden {
@@ -191,7 +193,7 @@ func readInput(spec string, stdin io.Reader, stderr io.Writer) (map[string]any, 
 	if err != nil {
 		return nil, fmt.Errorf("--input: %w", err)
 	}
-	m, err := decodeObject(data)
+	m, err := schema.DecodeObject(data)
 	if err != nil {
 		return nil, fmt.Errorf("--input: %w", err)
 	}
@@ -282,8 +284,8 @@ func writeJSON(w io.Writer, v any) error {
 	return err
 }
 
-func hasProperty(schema map[string]any, name string) bool {
-	props, _ := schema["properties"].(map[string]any)
+func hasProperty(inputSchema map[string]any, name string) bool {
+	props, _ := inputSchema["properties"].(map[string]any)
 	_, ok := props[name]
 	return ok
 }
@@ -338,7 +340,7 @@ type toolEntry struct {
 
 // toolsCommand prints the server's tools as JSON: their schemas and the command and flags
 // mcpx made of each.
-func toolsCommand(entry *cacheEntry, commands map[string]string, stdout io.Writer) *cobra.Command {
+func toolsCommand(entry *cache.Entry, commands map[string]string, stdout io.Writer) *cobra.Command {
 	return &cobra.Command{
 		Use:   "tools [TOOL]",
 		Short: "Print the server's tools, their schemas and their flags as JSON.",
@@ -353,7 +355,7 @@ func toolsCommand(entry *cacheEntry, commands map[string]string, stdout io.Write
 			for _, c := range commands {
 				out = append(out, c)
 			}
-			sort.Strings(out)
+			slices.Sort(out)
 			return out, cobra.ShellCompDirectiveNoFileComp
 		},
 		RunE: func(_ *cobra.Command, args []string) error {
@@ -362,14 +364,14 @@ func toolsCommand(entry *cacheEntry, commands map[string]string, stdout io.Write
 				ps, flagNames := toolFlags(t)
 				flags := make([]toolFlag, len(ps))
 				for i, p := range ps {
-					flags[i] = toolFlag{Property: p.name, Kind: p.kind.String(), Repeatable: p.array, Enum: p.enum, Required: p.required}
-					if f, ok := flagNames[p.name]; ok {
+					flags[i] = toolFlag{Property: p.Name, Kind: p.Kind.String(), Repeatable: p.Array, Enum: p.Enum, Required: p.Required}
+					if f, ok := flagNames[p.Name]; ok {
 						flags[i].Flag = "--" + f
 					}
 				}
 				entries = append(entries, toolEntry{Command: commands[t.Name], Flags: flags, Tool: t})
 			}
-			sort.Slice(entries, func(i, j int) bool { return entries[i].Command < entries[j].Command })
+			slices.SortFunc(entries, func(a, b toolEntry) int { return strings.Compare(a.Command, b.Command) })
 			if len(args) == 1 {
 				for _, e := range entries {
 					if e.Command == args[0] || e.Name == args[0] {
@@ -383,7 +385,22 @@ func toolsCommand(entry *cacheEntry, commands map[string]string, stdout io.Write
 				Server   *mcp.Implementation `json:"server,omitempty"`
 				Protocol string              `json:"protocolVersion,omitempty"`
 				Tools    []toolEntry         `json:"tools"`
-			}{map[string]any{"version": version, "format": 1}, entry.Server, entry.Protocol, entries})
+			}{map[string]any{"version": clientVersion, "format": 1}, entry.Server, entry.Protocol, entries})
 		},
 	}
+}
+
+// hasTool reports whether a command line's tool name, by command or original name, is in
+// the entry.
+func hasTool(e *cache.Entry, name string) bool {
+	names := make([]string, len(e.Tools))
+	for i, t := range e.Tools {
+		names[i] = t.Name
+	}
+	for original, command := range schema.Aliases(names, reserved) {
+		if command == name || original == name {
+			return true
+		}
+	}
+	return false
 }

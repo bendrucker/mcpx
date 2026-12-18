@@ -1,13 +1,13 @@
-package main
+package schema
 
 import (
 	"strings"
 	"unicode"
 )
 
-// kebab converts a PascalCase, camelCase or snake_case name to kebab-case:
+// Kebab converts a PascalCase, camelCase or snake_case name to kebab-case:
 // GetListContents -> get-list-contents, dryRun -> dry-run, getURLList -> get-url-list.
-func kebab(name string) string {
+func Kebab(name string) string {
 	runes := []rune(name)
 	var b strings.Builder
 	for i, r := range runes {
@@ -29,17 +29,17 @@ func kebab(name string) string {
 	return strings.TrimSuffix(b.String(), "-")
 }
 
-// aliases maps each original name to its kebab form, or to itself when the kebab form
+// Aliases maps each original name to its kebab form, or to itself when the kebab form
 // is shared with another name or equals a reserved word, so that every name stays reachable.
 // An original name that is itself reserved gets a -tool suffix.
-func aliases(names []string, reserved map[string]bool) map[string]string {
+func Aliases(names []string, reserved map[string]bool) map[string]string {
 	count := map[string]int{}
 	for _, n := range names {
-		count[kebab(n)]++
+		count[Kebab(n)]++
 	}
 	out := make(map[string]string, len(names))
 	for _, n := range names {
-		k := kebab(n)
+		k := Kebab(n)
 		if k == "" || count[k] > 1 || reserved[k] {
 			if reserved[n] {
 				out[n] = n + "-tool"

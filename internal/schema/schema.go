@@ -1,39 +1,41 @@
-package main
+// Package schema decides how each top-level property of an MCP tool's JSON Schema
+// input is given on the command line, and parses flag text into JSON for it.
+package schema
 
 import (
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 )
 
-// kind is how a flag value is parsed into JSON.
-type kind int
+// Kind is how a flag value is parsed into JSON.
+type Kind int
 
 const (
-	kindString     kind = iota
-	kindInteger         // parsed as a JSON integer
-	kindNumber          // parsed as a JSON number
-	kindBoolean         // --flag or --flag=false
-	kindJSON            // the value is JSON text
-	kindStringJSON      // JSON text when it starts with { or [, otherwise a string
+	String       Kind = iota
+	Integer           // parsed as a JSON integer
+	Number            // parsed as a JSON number
+	Boolean           // --flag or --flag=false
+	JSON              // the value is JSON text
+	StringOrJSON      // JSON text when it starts with { or [, otherwise a string
 )
 
-func (k kind) String() string {
+func (k Kind) String() string {
 	return [...]string{"string", "integer", "number", "boolean", "json", "string|json"}[k]
 }
 
-// param is one top-level property of a tool's input schema, as a flag.
-type param struct {
-	name        string // the property name sent to the server
-	kind        kind
-	array       bool // repeatable flag, collected into a JSON array of kind
-	enum        []string
-	description string
-	required    bool
+// Param is one top-level property of a tool's input schema, as a flag.
+type Param struct {
+	Name        string // the property name sent to the server
+	Kind        Kind
+	Array       bool // repeatable flag, collected into a JSON array of Kind
+	Enum        []string
+	Description string
+	Required    bool
 }
 
-// params lists the flags for a tool's input schema, sorted by property name.
-func params(schema map[string]any) []param {
+// Params lists the flags for a tool's input schema, sorted by property name.
+func Params(schema map[string]any) []Param {
 	props, _ := schema["properties"].(map[string]any)
 	required := map[string]bool{}
 	for _, r := range asSlice(schema["required"]) {
@@ -41,16 +43,16 @@ func params(schema map[string]any) []param {
 			required[s] = true
 		}
 	}
-	out := make([]param, 0, len(props))
+	out := make([]Param, 0, len(props))
 	for name, raw := range props {
 		s, _ := raw.(map[string]any)
 		p := classify(schema, s, 0)
-		p.name = name
-		p.required = required[name]
-		p.description, _ = s["description"].(string)
+		p.Name = name
+		p.Required = required[name]
+		p.Description, _ = s["description"].(string)
 		out = append(out, p)
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
+	slices.SortFunc(out, func(a, b Param) int { return strings.Compare(a.Name, b.Name) })
 	return out
 }
 
@@ -58,9 +60,9 @@ const maxDepth = 16
 
 // classify decides how a property's schema is given on the command line. Only the
 // property's own shape matters; anything nested inside an object is passed as JSON.
-func classify(root, s map[string]any, depth int) param {
+func classify(root, s map[string]any, depth int) Param {
 	if s == nil || depth > maxDepth {
-		return param{kind: kindJSON}
+		return Param{Kind: JSON}
 	}
 	if ref, ok := s["$ref"].(string); ok {
 		return classify(root, resolve(root, ref), depth+1)
@@ -86,43 +88,43 @@ func classify(root, s map[string]any, depth int) param {
 		case s["items"] != nil:
 			types = []string{"array"}
 		default:
-			return param{kind: kindJSON}
+			return Param{Kind: JSON}
 		}
 	}
 	if len(types) > 1 {
-		if contains(types, "string") && (contains(types, "object") || contains(types, "array")) {
-			return param{kind: kindStringJSON, enum: enum}
+		if slices.Contains(types, "string") && (slices.Contains(types, "object") || slices.Contains(types, "array")) {
+			return Param{Kind: StringOrJSON, Enum: enum}
 		}
-		return param{kind: kindJSON}
+		return Param{Kind: JSON}
 	}
 
 	switch types[0] {
 	case "string":
-		return param{kind: kindString, enum: enum}
+		return Param{Kind: String, Enum: enum}
 	case "integer":
-		return param{kind: kindInteger}
+		return Param{Kind: Integer}
 	case "number":
-		return param{kind: kindNumber}
+		return Param{Kind: Number}
 	case "boolean":
-		return param{kind: kindBoolean}
+		return Param{Kind: Boolean}
 	case "array":
 		items, _ := s["items"].(map[string]any)
 		elem := classify(root, items, depth+1)
-		if elem.array {
+		if elem.Array {
 			// Arrays of arrays: each occurrence is one JSON array.
-			return param{kind: kindJSON, array: true}
+			return Param{Kind: JSON, Array: true}
 		}
-		elem.array = true
+		elem.Array = true
 		return elem
 	default:
-		return param{kind: kindJSON}
+		return Param{Kind: JSON}
 	}
 }
 
 // union classifies anyOf/oneOf: scalars of one type merge, a string beside an object or
 // array accepts either, and anything else is JSON.
-func union(root map[string]any, branches []any, depth int) param {
-	var kinds []param
+func union(root map[string]any, branches []any, depth int) Param {
+	var kinds []Param
 	for _, b := range branches {
 		sub, _ := b.(map[string]any)
 		if t := typeNames(sub); len(t) == 1 && t[0] == "null" {
@@ -131,38 +133,38 @@ func union(root map[string]any, branches []any, depth int) param {
 		kinds = append(kinds, classify(root, sub, depth+1))
 	}
 	if len(kinds) == 0 {
-		return param{kind: kindJSON}
+		return Param{Kind: JSON}
 	}
 	same, hasString, hasJSON, openString := true, false, false, false
 	var enum []string
 	for _, k := range kinds {
-		if k.kind != kinds[0].kind || k.array != kinds[0].array {
+		if k.Kind != kinds[0].Kind || k.Array != kinds[0].Array {
 			same = false
 		}
 		switch {
-		case k.array || k.kind == kindJSON || k.kind == kindStringJSON:
+		case k.Array || k.Kind == JSON || k.Kind == StringOrJSON:
 			hasJSON = true
-		case k.kind == kindString:
+		case k.Kind == String:
 			hasString = true
-			if k.enum == nil {
+			if k.Enum == nil {
 				openString = true
 			}
-			enum = append(enum, k.enum...)
+			enum = append(enum, k.Enum...)
 		}
 	}
 	// A branch that takes any string makes the listed values examples, not a closed set.
 	if openString {
 		enum = nil
 	}
-	if same && kinds[0].kind != kindJSON {
+	if same && kinds[0].Kind != JSON {
 		p := kinds[0]
-		p.enum = enum
+		p.Enum = enum
 		return p
 	}
 	if hasString && hasJSON {
-		return param{kind: kindStringJSON, enum: enum}
+		return Param{Kind: StringOrJSON, Enum: enum}
 	}
-	return param{kind: kindJSON}
+	return Param{Kind: JSON}
 }
 
 // resolve follows a local reference such as #/$defs/todo or #/definitions/todo.
@@ -227,32 +229,17 @@ func asSlice(v any) []any {
 	return s
 }
 
-func contains(list []string, s string) bool {
-	for _, v := range list {
-		if v == s {
-			return true
-		}
-	}
-	return false
-}
-
-func (p param) typeLabel() string {
-	label := p.kind.String()
-	if p.array {
-		label += " (repeatable)"
-	}
-	return label
-}
-
-func (p param) usage() string {
+// Usage is the flag's help text: the description, the allowed values, and whether it
+// is required.
+func (p Param) Usage() string {
 	var parts []string
-	if p.description != "" {
-		parts = append(parts, p.description)
+	if p.Description != "" {
+		parts = append(parts, p.Description)
 	}
-	if len(p.enum) > 0 {
-		parts = append(parts, fmt.Sprintf("One of: %s.", strings.Join(p.enum, ", ")))
+	if len(p.Enum) > 0 {
+		parts = append(parts, fmt.Sprintf("One of: %s.", strings.Join(p.Enum, ", ")))
 	}
-	if p.required {
+	if p.Required {
 		parts = append(parts, "Required.")
 	}
 	return strings.Join(parts, " ")

@@ -1,10 +1,7 @@
-package main
+package cmd
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -13,11 +10,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bendrucker/mcpx/internal/cache"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// version is set at build time by release tooling; it identifies the client to servers.
-var version = "dev"
+// clientVersion identifies mcpx to servers.
+var clientVersion = "dev"
 
 // completionTimeout bounds the server start that a TAB with no cache entry waits for.
 const completionTimeout = 2 * time.Second
@@ -64,7 +62,7 @@ func stdio(argv []string) endpoint {
 				}
 				parts = append(parts, arg)
 			}
-			e.key = cacheKey(parts)
+			e.key = cache.Key(parts...)
 		}
 	}
 	e.dial = func(stderr io.Writer) mcp.Transport {
@@ -74,12 +72,6 @@ func stdio(argv []string) endpoint {
 		return &mcp.CommandTransport{Command: cmd, TerminateDuration: 500 * time.Millisecond}
 	}
 	return e
-}
-
-func cacheKey(parts []string) string {
-	data, _ := json.Marshal(parts)
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:])
 }
 
 // app runs one command line against one server.
@@ -101,12 +93,12 @@ func (a *app) dispatch(ctx context.Context, rt route) error {
 		}
 		return a.execute(ctx, entry, nil)
 	case routeHelp:
-		var entry *cacheEntry
+		var entry *cache.Entry
 		if !a.co.refresh {
 			entry = a.cached()
 		}
 		// A tool added since the cache was written needs the live list to show its help.
-		if name := toolName(a.opts.rest); entry != nil && name != "" && !builtin[name] && !entry.has(name) {
+		if name := toolName(a.opts.rest); entry != nil && name != "" && !builtin[name] && !hasTool(entry, name) {
 			entry = nil
 		}
 		if entry == nil {
@@ -139,7 +131,7 @@ func (a *app) dispatch(ctx context.Context, rt route) error {
 
 // execute builds the command tree from entry and runs the command line through it. A nil
 // session means no tool can be called.
-func (a *app) execute(ctx context.Context, entry *cacheEntry, session *mcp.ClientSession) error {
+func (a *app) execute(ctx context.Context, entry *cache.Entry, session *mcp.ClientSession) error {
 	root := newRoot(a.opts.name, entry, session, &a.co, a.sys)
 	root.SetArgs(a.opts.rest)
 	root.SetIn(a.sys.stdin)
@@ -149,7 +141,7 @@ func (a *app) execute(ctx context.Context, entry *cacheEntry, session *mcp.Clien
 }
 
 func (a *app) connect(ctx context.Context, stderr io.Writer) (*mcp.ClientSession, error) {
-	client := mcp.NewClient(&mcp.Implementation{Name: "mcpx", Version: version}, nil)
+	client := mcp.NewClient(&mcp.Implementation{Name: "mcpx", Version: clientVersion}, nil)
 	session, err := client.Connect(ctx, a.endpoint.dial(stderr), nil)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", a.endpoint.label, err)
@@ -158,8 +150,8 @@ func (a *app) connect(ctx context.Context, stderr io.Writer) (*mcp.ClientSession
 }
 
 // list reads the whole tool list and saves it to the cache.
-func (a *app) list(ctx context.Context, session *mcp.ClientSession) (*cacheEntry, error) {
-	entry := &cacheEntry{Format: cacheFormat, Mcpx: version, Fetched: time.Now().UTC()}
+func (a *app) list(ctx context.Context, session *mcp.ClientSession) (*cache.Entry, error) {
+	entry := &cache.Entry{Format: cache.Format, Mcpx: clientVersion, Fetched: time.Now().UTC()}
 	if init := session.InitializeResult(); init != nil {
 		entry.Server, entry.Protocol = init.ServerInfo, init.ProtocolVersion
 	}
@@ -171,14 +163,14 @@ func (a *app) list(ctx context.Context, session *mcp.ClientSession) (*cacheEntry
 	}
 	if a.sys.cacheDir != "" && a.endpoint.key != "" {
 		// The cache only speeds up help and completion, so failing to write it is no error.
-		_ = writeCache(a.sys.cacheDir, a.endpoint.key, entry)
+		_ = cache.Write(a.sys.cacheDir, a.endpoint.key, entry)
 	}
 	return entry, nil
 }
 
 // fetch starts the server only to read its tool list. A limit above zero shortens the
 // command's own timeout.
-func (a *app) fetch(ctx context.Context, stderr io.Writer, limit time.Duration) (*cacheEntry, error) {
+func (a *app) fetch(ctx context.Context, stderr io.Writer, limit time.Duration) (*cache.Entry, error) {
 	if limit > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, limit)
@@ -206,9 +198,9 @@ func (a *app) direct(ctx context.Context, name string) error {
 	return call(ctx, session, name, input, a.co, a.sys.stdout)
 }
 
-func (a *app) cached() *cacheEntry {
+func (a *app) cached() *cache.Entry {
 	if a.sys.cacheDir == "" || a.endpoint.key == "" {
 		return nil
 	}
-	return readCache(a.sys.cacheDir, a.endpoint.key)
+	return cache.Read(a.sys.cacheDir, a.endpoint.key)
 }

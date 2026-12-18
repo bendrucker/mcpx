@@ -1,6 +1,8 @@
-# mcpx
+# mcpx [![tests](https://github.com/bendrucker/mcpx/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/bendrucker/mcpx/actions/workflows/test.yaml)
 
-Call any MCP server's tools from the shell. mcpx reads the server's tool list and turns each tool into a subcommand and each top-level input property into a flag, so nothing about a server is built in. Every result is JSON on stdout.
+> Call any MCP server's tools from the shell
+
+mcpx reads a server's tool list and turns each tool into a subcommand and each top-level input property into a flag, so nothing about a server is built in. Every result is JSON on stdout.
 
 ```sh
 mcpx --name things /Applications/Things3.app/Contents/MacOS/thingscli mcp -- get-list-contents --list today
@@ -8,16 +10,19 @@ mcpx --name things /Applications/Things3.app/Contents/MacOS/thingscli mcp -- get
 
 The design and the reasons behind it are in [docs/design.md](docs/design.md).
 
-## Install
+## Installing
 
 ```sh
-go install github.com/bendrucker/mcpx@latest
+GOPRIVATE=github.com/bendrucker/mcpx go install github.com/bendrucker/mcpx@latest
 ```
+
+GOPRIVATE makes go fetch the module with git, which it needs while the repo is private.
 
 ## Usage
 
+<!-- go run . --help -->
 ```
-mcpx [--name NAME] [--sep TOKEN] SERVER [ARG...] -- [CALL OPTION...] TOOL [FLAG...]
+usage: mcpx [--name NAME] [--sep TOKEN] SERVER [ARG...] -- [--input JSON] [--all] [--raw] [--timeout DURATION] [--refresh] [--errors text|json] TOOL [FLAG...]
 ```
 
 Everything before `--` starts the server. A server whose own arguments contain `--` takes another separator with `--sep`.
@@ -94,3 +99,7 @@ things completion zsh > "${fpath[1]}/_things"
 ```
 
 bash and fish work the same way.
+
+## License
+
+MIT © [Ben Drucker](https://www.bendrucker.me)

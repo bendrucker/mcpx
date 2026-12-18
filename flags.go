@@ -52,10 +52,13 @@ func parse(k kind, text string) (any, error) {
 	case kindString:
 		return text, nil
 	case kindInteger:
-		if _, err := strconv.ParseInt(text, 10, 64); err != nil {
+		n, err := strconv.ParseInt(text, 10, 64)
+		if err != nil {
 			return nil, fmt.Errorf("%q is not an integer", text)
 		}
-		return json.Number(text), nil
+		// Re-emitted so that forms ParseInt accepts but JSON doesn't, like +5 or 007,
+		// never reach the encoder.
+		return json.Number(strconv.FormatInt(n, 10)), nil
 	case kindNumber:
 		if !json.Valid([]byte(text)) {
 			return nil, fmt.Errorf("%q is not a number", text)

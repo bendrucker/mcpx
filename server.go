@@ -53,7 +53,18 @@ func stdio(argv []string) endpoint {
 	e := endpoint{label: argv[0]}
 	if path, err := exec.LookPath(argv[0]); err == nil {
 		if abs, err := filepath.Abs(path); err == nil {
-			e.key = cacheKey(append([]string{"stdio", abs}, argv[1:]...))
+			parts := []string{"stdio", abs}
+			// An argument naming a file, like a script, is keyed by its absolute path, so
+			// the same command line run from two directories gets two entries.
+			for _, arg := range argv[1:] {
+				if _, err := os.Stat(arg); err == nil && !filepath.IsAbs(arg) {
+					if abs, err := filepath.Abs(arg); err == nil {
+						arg = abs
+					}
+				}
+				parts = append(parts, arg)
+			}
+			e.key = cacheKey(parts)
 		}
 	}
 	e.dial = func(stderr io.Writer) mcp.Transport {
@@ -94,6 +105,10 @@ func (a *app) dispatch(ctx context.Context, rt route) error {
 		if !a.co.refresh {
 			entry = a.cached()
 		}
+		// A tool added since the cache was written needs the live list to show its help.
+		if name := toolName(a.opts.rest); entry != nil && name != "" && !builtin[name] && !entry.has(name) {
+			entry = nil
+		}
 		if entry == nil {
 			var err error
 			if entry, err = a.fetch(ctx, a.sys.stderr, 0); err != nil {
@@ -102,7 +117,9 @@ func (a *app) dispatch(ctx context.Context, rt route) error {
 		}
 		return a.execute(ctx, entry, nil)
 	case routeDirect:
-		if name, ok := a.directName(); ok {
+		// A name with a hyphen may be a command name, which only the live tool list can
+		// map to the tool's name; any other name is sent as given.
+		if name := toolName(a.opts.rest); !strings.Contains(name, "-") {
 			return a.direct(ctx, name)
 		}
 		return a.dispatch(ctx, routeCall)
@@ -173,19 +190,6 @@ func (a *app) fetch(ctx context.Context, stderr io.Writer, limit time.Duration) 
 	}
 	defer session.Close()
 	return a.list(ctx, session)
-}
-
-// directName returns the tool a routeDirect command line calls. A command name needs the
-// cache to find the original name; without it, only a name with no hyphen is taken to be
-// an original name, and anything else falls back to a call with the live tool list.
-func (a *app) directName() (string, bool) {
-	name := toolName(a.opts.rest)
-	if entry := a.cached(); entry != nil {
-		if original, ok := entry.resolve(name); ok {
-			return original, true
-		}
-	}
-	return name, !strings.Contains(name, "-")
 }
 
 // direct calls a tool with --input alone, so it needs no tool list.

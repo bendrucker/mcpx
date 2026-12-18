@@ -64,7 +64,7 @@ Call options go between the separator and the tool name, so they never collide w
 | object, `$ref`, array of objects | JSON per flag (repeat it for arrays) |
 | string or object | JSON when the value starts with `{` or `[`, otherwise the string |
 
-Tool and flag names are kebab-case, and the original names always work. Scripts should use the original names, or `--input` with the original tool name, because a kebab name falls back to the original when a server adds a colliding name. A property named `help` can only be set through `--input`.
+Tool and flag names are kebab-case, and the original names always work. Scripts should use the original names, because a kebab name falls back to the original when a server adds a colliding name. `--input` with an original tool name and no flags skips reading the tool list. A tool named `tools`, `help` or `completion` gets a `-tool` suffix, and a property named `help` can only be set through `--input`.
 
 ## Output
 

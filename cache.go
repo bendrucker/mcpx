@@ -27,19 +27,19 @@ type cacheEntry struct {
 	Tools    []*mcp.Tool         `json:"tools"`
 }
 
-// resolve returns the original name of the tool a command line names, by command or
-// original name, and whether any tool matched.
-func (e *cacheEntry) resolve(name string) (string, bool) {
+// has reports whether a command line's tool name, by command or original name, is in
+// the entry.
+func (e *cacheEntry) has(name string) bool {
 	names := make([]string, len(e.Tools))
 	for i, t := range e.Tools {
 		names[i] = t.Name
 	}
 	for original, command := range aliases(names, reserved) {
 		if command == name || original == name {
-			return original, true
+			return true
 		}
 	}
-	return name, false
+	return false
 }
 
 func cachePath(dir, key string) string {

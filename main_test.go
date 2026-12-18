@@ -203,6 +203,7 @@ func TestCall(t *testing.T) {
 			`{"args":{"ids":["a","b,c"],"types":["to-do"],"when":["2026-12-18"]}}`},
 		{"object as JSON", "", []string{"find-items", "--parent", `{"type":"project","id":"X"}`}, `{"args":{"parent":{"id":"X","type":"project"}}}`},
 		{"integer kept exact", "", []string{"find-items", "--limit", "9007199254740993"}, `{"args":{"limit":9007199254740993}}`},
+		{"integer in a form JSON lacks", "", []string{"find-items", "--limit", "+007"}, `{"args":{"limit":7}}`},
 		{"bare boolean", "", []string{"find-items", "--archived"}, `{"args":{"archived":true}}`},
 		{"boolean false", "", []string{"find-items", "--archived=false"}, `{"args":{"archived":false}}`},
 		{"properties named like call options", "", []string{"find-items", "--input", "x", "--raw", "y"}, `{"args":{"input":"x","raw":"y"}}`},
@@ -331,11 +332,73 @@ func TestCache(t *testing.T) {
 	if got := h.fake.count("tools/list"); got != before+1 {
 		t.Errorf("tools/list count %d, want %d", got, before+1)
 	}
-	// --input with a tool name needs no tool list at all, and maps a command name.
+	// --input with a tool's original name needs no tool list at all.
 	before = h.fake.count("tools/list")
-	r := h.invoke("", "--input", `{"list":"today"}`, "get-list-contents")
+	r := h.invoke("", "--input", `{"list":"today"}`, "GetListContents")
 	if r.code != exitOK || h.fake.count("tools/list") != before {
 		t.Errorf("direct call: exit %d, stderr %q, tools/list %d", r.code, r.stderr, h.fake.count("tools/list")-before)
+	}
+	// A command name is mapped with the live list, never the cache.
+	r = h.invoke("", "--input", `{"list":"today"}`, "get-list-contents")
+	if r.code != exitOK || h.fake.count("tools/list") != before+1 {
+		t.Errorf("direct call by command name: exit %d, stderr %q", r.code, r.stderr)
+	}
+}
+
+func TestHelpForNewTool(t *testing.T) {
+	h := newHarness(t)
+	stale := &cacheEntry{Format: cacheFormat, Tools: []*mcp.Tool{{Name: "FindItems", InputSchema: map[string]any{"type": "object"}}}}
+	if err := writeCache(h.cache, "fake", stale); err != nil {
+		t.Fatal(err)
+	}
+	if r := h.invoke("", "find-items", "--help"); r.code != exitOK || h.dials != 0 {
+		t.Fatalf("cached tool: exit %d, dials %d", r.code, h.dials)
+	}
+	if r := h.invoke("", "get-list-contents", "--help"); r.code != exitOK || h.dials != 1 || !strings.Contains(r.stdout, "--list") {
+		t.Errorf("tool missing from the cache: exit %d, dials %d, stdout %q", r.code, h.dials, r.stdout)
+	}
+}
+
+func TestRouting(t *testing.T) {
+	env := func(string) string { return "" }
+	tests := []struct {
+		args []string
+		want route
+	}{
+		{[]string{"find-items", "--help"}, routeHelp},
+		{[]string{"find-items", "--title", "--help"}, routeCall},
+		{[]string{"find-items", "--title=x", "-h"}, routeHelp},
+		{[]string{"find-items", "--", "--help"}, routeCall},
+		{[]string{"--refresh=1", "find-items"}, routeCall},
+		{[]string{"--input", "{}", "tools"}, routeDirect},
+		{[]string{"tools"}, routeTools},
+		{[]string{"completion", "zsh"}, routeCompletion},
+		{[]string{"__complete", "x"}, routeComplete},
+		{nil, routeHelp},
+	}
+	for _, tt := range tests {
+		_, got, err := classifyArgs(tt.args, env)
+		if err != nil || got != tt.want {
+			t.Errorf("classifyArgs(%q) = %v, %v; want %v", tt.args, got, err, tt.want)
+		}
+	}
+	for _, bad := range [][]string{{"--refresh=maybe", "x"}, {"--timeout", "0s", "x"}} {
+		if _, _, err := classifyArgs(bad, env); err == nil {
+			t.Errorf("classifyArgs(%q) succeeded", bad)
+		}
+	}
+	if _, _, err := classifyArgs([]string{"x"}, func(string) string { return "0" }); err == nil {
+		t.Error("MCPX_TIMEOUT=0 accepted")
+	}
+}
+
+func TestReservedToolNames(t *testing.T) {
+	got := aliases([]string{"help", "Tools", "GetItems"}, reserved)
+	want := map[string]string{"help": "help-tool", "Tools": "Tools", "GetItems": "get-items"}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("aliases[%q] = %q, want %q", k, got[k], v)
+		}
 	}
 }
 

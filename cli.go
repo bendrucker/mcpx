@@ -20,6 +20,9 @@ import (
 // reserved command names. A tool whose kebab name is one of these keeps its original name.
 var reserved = map[string]bool{"tools": true, "help": true, "completion": true}
 
+// builtin names commands that aren't tools, including cobra's hidden completion commands.
+var builtin = map[string]bool{"tools": true, "help": true, "completion": true, "__complete": true, "__completeNoDesc": true}
+
 // noFlag lists property names that get no flag, because cobra owns them; they can still
 // be set with --input.
 var noFlag = map[string]bool{"help": true}
@@ -210,13 +213,14 @@ func call(ctx context.Context, session *mcp.ClientSession, name string, input ma
 		if res.IsError {
 			if co.raw {
 				if err := writeJSON(stdout, res); err != nil {
-					return err
+					return sentError{err}
 				}
 			}
 			return toolError{errors.New(texts(res.Content))}
 		}
 		if err := writeJSON(stdout, output(res, co.raw)); err != nil {
-			return err
+			// The tool ran; only its result was lost.
+			return sentError{err}
 		}
 		if !co.all {
 			return nil

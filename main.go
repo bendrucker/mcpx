@@ -36,7 +36,6 @@ const usageLine = "usage: mcpx [--name NAME] [--sep TOKEN] SERVER [ARG...] -- [-
 var (
 	errTimeout     = errors.New("timed out")
 	errInterrupted = errors.New("interrupted")
-	errPipe        = errors.New("stdout closed")
 )
 
 // usageError is a wrong command line, caught before anything is sent.
@@ -48,17 +47,36 @@ type toolError struct{ error }
 // sentError is a failure after a tools/call request went out, so the tool may have run.
 type sentError struct{ error }
 
+// closedError is a write to a stdout that was closed, as by head.
+type closedError struct{ error }
+
+func (e usageError) Unwrap() error  { return e.error }
+func (e toolError) Unwrap() error   { return e.error }
+func (e sentError) Unwrap() error   { return e.error }
+func (e closedError) Unwrap() error { return e.error }
+
+// stdout marks write errors from a closed stdout, so they can be told apart from a broken
+// pipe to the server.
+type stdout struct{ w io.Writer }
+
+func (s stdout) Write(p []byte) (int, error) {
+	n, err := s.w.Write(p)
+	if errors.Is(err, syscall.EPIPE) {
+		err = closedError{err}
+	}
+	return n, err
+}
+
 func main() {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	signals := make(chan os.Signal, 1)
-	// Handling SIGPIPE turns a write to a closed stdout into an EPIPE error instead of
-	// killing mcpx before it can stop the server.
+	// Receiving SIGPIPE turns a write to a closed stdout into an EPIPE error instead of
+	// killing mcpx before it can stop the server. The signal itself is dropped, since it
+	// also comes for a broken pipe to the server.
 	signal.Notify(signals, os.Interrupt, syscall.SIGTERM, syscall.SIGPIPE)
 	go func() {
 		for s := range signals {
-			if s == syscall.SIGPIPE {
-				cancel(errPipe)
-			} else {
+			if s != syscall.SIGPIPE {
 				cancel(errInterrupted)
 			}
 		}
@@ -131,6 +149,7 @@ func run(ctx context.Context, args []string, sys system) int {
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, co.timeout, errTimeout)
 	defer cancel()
+	sys.stdout = stdout{sys.stdout}
 	a := &app{opts: opts, co: co, sys: sys, endpoint: sys.endpoint(opts.server)}
 	return report(ctx, sys.stderr, opts.name, co.errors, a.dispatch(ctx, rt))
 }
@@ -173,18 +192,16 @@ func report(ctx context.Context, stderr io.Writer, name, format string, err erro
 
 // classifyError maps an error to its exit code and its kind for --errors json.
 func classifyError(ctx context.Context, err error) (int, string) {
+	if _, ok := errors.AsType[closedError](err); ok {
+		return exitPipe, "unknown"
+	}
 	if ctx.Err() != nil {
 		switch context.Cause(ctx) {
 		case errInterrupted:
 			return exitInterrupted, "unknown"
 		case errTimeout:
 			return exitTimeout, "unknown"
-		case errPipe:
-			return exitPipe, "unknown"
 		}
-	}
-	if errors.Is(err, syscall.EPIPE) {
-		return exitPipe, "unknown"
 	}
 	if _, ok := errors.AsType[toolError](err); ok {
 		return exitTool, "tool"

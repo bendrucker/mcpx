@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -36,11 +37,9 @@ var boolOptions = map[string]bool{"--all": true, "--raw": true, "--refresh": tru
 func classifyArgs(rest []string, getenv func(string) string) (callOptions, route, error) {
 	co := callOptions{timeout: time.Minute, errors: "text"}
 	if env := getenv("MCPX_TIMEOUT"); env != "" {
-		d, err := time.ParseDuration(env)
-		if err != nil {
+		if err := co.set("--timeout", env); err != nil {
 			return co, 0, fmt.Errorf("MCPX_TIMEOUT: %w", err)
 		}
-		co.timeout = d
 	}
 	if len(rest) > 0 && (rest[0] == "__complete" || rest[0] == "__completeNoDesc") {
 		return co, routeComplete, nil
@@ -54,7 +53,13 @@ func classifyArgs(rest []string, getenv func(string) string) (callOptions, route
 		case name == "-h" || name == "--help":
 			help = true
 		case boolOptions[name]:
-			on := !hasVal || val == "true"
+			on := true
+			if hasVal {
+				var err error
+				if on, err = strconv.ParseBool(val); err != nil {
+					return co, 0, fmt.Errorf("%s: %q is not true or false", name, val)
+				}
+			}
 			switch name {
 			case "--all":
 				co.all = on
@@ -83,10 +88,11 @@ func classifyArgs(rest []string, getenv func(string) string) (callOptions, route
 		return co, routeHelp, nil
 	}
 	tool, after := rest[i], rest[i+1:]
-	for _, a := range after {
-		if a == "-h" || a == "--help" {
-			return co, routeHelp, nil
-		}
+	if co.input != "" && len(after) == 0 {
+		return co, routeDirect, nil
+	}
+	if asksHelp(after) {
+		return co, routeHelp, nil
 	}
 	switch tool {
 	case "help":
@@ -96,10 +102,29 @@ func classifyArgs(rest []string, getenv func(string) string) (callOptions, route
 	case "tools":
 		return co, routeTools, nil
 	}
-	if co.input != "" && len(after) == 0 {
-		return co, routeDirect, nil
-	}
 	return co, routeCall, nil
+}
+
+// asksHelp reports whether the arguments after the tool name surely ask for help. A -h
+// or --help that may be a flag's value, because it follows a flag with no =, isn't sure;
+// that command line goes to the server, and the command tree decides.
+func asksHelp(after []string) bool {
+	for i, a := range after {
+		if a == "--" {
+			return false
+		}
+		if a != "-h" && a != "--help" {
+			continue
+		}
+		if i == 0 {
+			return true
+		}
+		prev := after[i-1]
+		if !strings.HasPrefix(prev, "-") || strings.Contains(prev, "=") {
+			return true
+		}
+	}
+	return false
 }
 
 func (co *callOptions) set(name, val string) error {

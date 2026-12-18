@@ -31,6 +31,7 @@ func kebab(name string) string {
 
 // aliases maps each original name to its kebab form, or to itself when the kebab form
 // is shared with another name or equals a reserved word, so that every name stays reachable.
+// An original name that is itself reserved gets a -tool suffix.
 func aliases(names []string, reserved map[string]bool) map[string]string {
 	count := map[string]int{}
 	for _, n := range names {
@@ -40,6 +41,10 @@ func aliases(names []string, reserved map[string]bool) map[string]string {
 	for _, n := range names {
 		k := kebab(n)
 		if k == "" || count[k] > 1 || reserved[k] {
+			if reserved[n] {
+				out[n] = n + "-tool"
+				continue
+			}
 			out[n] = n
 			continue
 		}

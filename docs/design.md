@@ -1,23 +1,23 @@
 # mcpx design
 
-mcpx is a Go CLI that turns any MCP server’s tools into shell commands at runtime and prints JSON. Things 3.26’s `thingscli mcp` is the first server, reached through a `things` wrapper. No existing tool covers this well enough to adopt. The questions at the end are left open for later versions.
+mcpx is a Go CLI that turns any MCP server’s tools into shell commands at runtime and prints JSON. A short wrapper script binds a server to a name, like `everything` for the MCP reference server. No existing tool covers this well enough to adopt. The questions at the end are left open for later versions.
 
 ## Goals and non-goals
 
-One machine-readable interface for TUIs, Rex plugins and scripts, built from whatever an MCP server reports about itself.
+One machine-readable interface for TUIs, terminal plugins and scripts, built from whatever an MCP server reports about itself.
 
 Goals:
 
-- **Generic:** every subcommand and flag comes from `tools/list` at runtime. The code knows nothing about Things or any other server’s schema.
+- **Generic:** every subcommand and flag comes from `tools/list` at runtime. The code knows nothing about any server’s schema.
 - **Stable contract:** JSON on stdout, errors on stderr, exit codes that separate tool errors, usage errors and transport failures.
 - **Fast where people wait:** `--help` and TAB completion work from a cache without starting the server.
-- **stdio first, streamable HTTP next:** local servers like Things come first; remote servers follow without changing the command shape.
+- **stdio first, streamable HTTP next:** local servers come first; remote servers follow without changing the command shape.
 
 Non-goals for v1:
 
 - A chat or agent REPL.
-- Client-side JSON Schema validation. Things already returns a clear `isError` message for bad input.
-- MCP resources and prompts. Things exposes neither.
+- Client-side JSON Schema validation. Servers report bad input themselves, as an `isError` result or an invalid-params error.
+- MCP resources and prompts.
 - A long-running daemon that keeps server sessions open between commands.
 
 ## Build vs adopt
@@ -50,13 +50,13 @@ mcpx [--name N] [--sep TOKEN] <server argv | URL> -- [call options] <tool> [tool
 - **Call options** sit between the separator and the tool name: `--input`, `--all`, `--raw`, `--timeout` (or `MCPX_TIMEOUT`), `--refresh` and `--errors json`. There they can’t collide with a tool property, and a wrapper user can still set them per call.
 - **`--name`** sets the program name in help and completion scripts.
 
-The Things binding lives in dotfiles as `bin/things`:
+A binding for the MCP reference server, saved as `bin/everything`:
 
 ```sh
-exec mcpx --name things /Applications/Things3.app/Contents/MacOS/thingscli mcp -- "$@"
+exec mcpx --name everything npx -y @modelcontextprotocol/server-everything -- "$@"
 ```
 
-Everyday forms are `things get-list-contents --list today`, `things --timeout 5s --all find-items --types to-do`, and `things tools`.
+Everyday forms are `everything echo --message hi`, `everything --timeout 5s get-sum --a 2 --b 3`, and `everything tools`.
 
 ## Mapping tools and schemas to commands
 
@@ -71,24 +71,24 @@ JSON input is the full contract and flags are sugar for top-level properties; an
 | object, `$ref`, if/then/else | One JSON value | `--parent '{"type":"project","id":"X"}'` |
 | array of objects | Repeatable flag, one JSON object each | `--items '{…}' --items '{…}'` |
 | string or object (anyOf) | A value starting with `{` or `[` is JSON, anything else the string | `--list today` or `--list '{"type":"area","id":"X"}'` |
-| whole input | `--input JSON`, `--input -` for stdin, `--input @file` | `--input - create-or-update-items` |
+| whole input | `--input JSON`, `--input -` for stdin, `--input @file` | `--input - save-items` |
 
 Rules:
 
-- **Names:** tools and properties become kebab-case (`GetListContents` → `get-list-contents`, `dryRun` → `--dry-run`), and the original name always works too. A kebab name that collides with another one, with the commands `tools`, `help` or `completion`, or with the flags `--help` and `-h`, falls back to the original name.
+- **Names:** tools and properties become kebab-case (`GetFileContents` → `get-file-contents`, `dryRun` → `--dry-run`), and the original name always works too. A kebab name that collides with another one, with the commands `tools`, `help` or `completion`, or with the flags `--help` and `-h`, falls back to the original name.
 - **Stable names for code:** kebab names are for people, since a server update that adds a colliding name can change one. Scripts and plugins use the original names, or `--input` with the original tool name.
 - **Merge:** flags overlay the top-level keys of `--input`. A flag wins over the same key in JSON.
 - **Required properties** are marked in help but not enforced; the server reports what is missing.
 - **String-or-object flags** read a value starting with `{` or `[` as JSON. A literal string that starts that way goes through `--input`.
 - **Not in v1:** positional arguments, dotted flags for nested objects (`--parent.id`), and local schema validation.
 
-Things' `CreateOrUpdateItems` (25 `$defs`, if/then/else operations) is realistically called with `--input`, and that is fine: the flag tree exists for the common read calls.
+A write tool whose input is an array of `$ref`'d if/then/else operations is realistically called with `--input`, and that is fine: the flag tree exists for the common read calls.
 
 ## Output, errors and exit codes
 
 Each result is one compact JSON value per line on stdout. Errors go to stderr as text, or as one JSON line with `--errors json`, and the exit code says whether a write may have happened.
 
-- **Success:** the result's `structuredContent` whenever it has one, otherwise its `content` array. This never depends on a cached schema. A content array can hold an image in base64 (Things' `ScreenshotWindow`), so a line can run to several MB.
+- **Success:** the result's `structuredContent` whenever it has one, otherwise its `content` array. This never depends on a cached schema. A content array can hold an image in base64 (a screenshot tool), so a line can run to several MB.
 - **`--raw`:** the whole `CallToolResult`.
 - **Tool error (`isError`):** its text goes to stderr. With `--raw`, the full result also goes to stdout.
 - **`--errors json`:** stderr gets `{"kind":"tool|usage|transport|unknown","message":"…","code":-32602}`. Consumers branch on the exit code or `kind`, never on message text, which a server may localize.
@@ -129,20 +129,19 @@ The cache serves help and completion; a real call always reads the live tool lis
 
 Each wrapper installs a static completion script once, and every TAB calls back into mcpx, which answers from the cache without starting the server.
 
-- **Install:** dotfiles generates `things completion zsh` into `fpath`; bash and fish work the same way through cobra. Generating the script never connects to the server.
-- **On TAB:** the script runs the hidden `things __complete …` command, which answers from the cache, stale or not. Only with no entry at all does it connect, with a 2 second limit, completing nothing if that fails. Server stderr is discarded so nothing prints into the prompt.
-- **Cost:** the wrapper’s `sh`, a Go start and one JSON read, an estimated 10 to 15 ms (to be measured on the Studio).
+- **Install:** a dotfiles setup generates `everything completion zsh` into `fpath`; bash and fish work the same way through cobra. Generating the script never connects to the server.
+- **On TAB:** the script runs the hidden `everything __complete …` command, which answers from the cache, stale or not. Only with no entry at all does it connect, with a 2 second limit, completing nothing if that fails. Server stderr is discarded so nothing prints into the prompt.
+- **Cost:** the wrapper’s `sh`, a Go start and one JSON read, an estimated 10 to 15 ms.
 - **What completes:** subcommands with the first sentence of each description, flags with theirs, and enum values for any flag whose schema lists them. Tabs and newlines are stripped from descriptions, since cobra uses a tab as its separator.
 - **Bare `mcpx`** completes only its own options; tool completion needs a wrapper.
 
-Values from live data, like project and area names for `--list`, aren’t in any schema. A later version could let a wrapper name a tool call that lists a flag’s values, which keeps the server knowledge in the wrapper rather than in mcpx.
+Values from live data, like the names of a server's records, aren’t in any schema. A later version could let a wrapper name a tool call that lists a flag’s values, which keeps the server knowledge in the wrapper rather than in mcpx.
 
 ## Transports and auth
 
 stdio ships first. Streamable HTTP follows with static headers; OAuth and any long-running helper wait for a server that needs them and for measured latency.
 
 - **stdio (v1):** the official Go SDK’s `CommandTransport`, one session per command. The server starts with plain `exec.Command`, since `CommandContext` would SIGKILL it mid-write on timeout, and the SDK’s terminate delay drops from 5 seconds to 500 ms.
-- **Things, measured Dec 18 on the Studio:** 8 concurrent `thingscli mcp` sessions each returned the Today list correctly, with Things.app running. Not yet measured: what happens with Things.app quit, including whether `thingscli` launches it.
 - **Streamable HTTP (v1.1):** the SDK’s `StreamableClientTransport`, one session per command. That costs TLS, `initialize`, the call and a session DELETE, an estimated 200 to 500 ms that needs measuring before any TUI depends on it.
 - **Headers:** `--header 'Name: value'`, plus `--header-env Name=VAR` and `--header @file` to keep secrets out of `ps`.
 - **OAuth:** deferred. The SDK has an authorization-code client (`auth.AuthorizationCodeHandler`), so it can be added when a server needs it.
@@ -152,24 +151,23 @@ stdio ships first. Streamable HTTP follows with static headers; OAuth and any lo
 
 `--all` follows `nextCursor` until it runs out and prints each page as its own line (NDJSON), so a consumer can stream pages without waiting for the last.
 
-- It applies to any tool whose input has a `cursor` property and whose `structuredContent` returns `nextCursor`; on any other tool it’s a usage error. In Things that’s `FindItems`, `GetListContents` and `GetWindowContents`.
+- It applies to any tool whose input has a `cursor` property and whose `structuredContent` returns `nextCursor`; on any other tool it’s a usage error.
 - Pages are fetched one after another, so edits made in between can skip or repeat items.
 - A cursor seen twice stops the loop with exit 4, so a buggy server can’t spin forever.
 - Without `--all`, `--cursor` is an ordinary flag and the caller pages by hand.
 
 ## Testing
 
-Unit tests run against an in-process fake server; a fixture of Things’ real tool list guards the mapping; behavior with the real server is checked by hand on the Studio.
+Unit tests run against an in-process fake server, and a fixture of the MCP reference server’s real tool list guards the mapping.
 
-- **Fake server:** the SDK’s in-memory transport with tools whose schemas copy Things’ hard cases: string-or-object `list`, `$ref` with if/then/else, arrays of objects, a property named `type`, a paginated tool, an `isError` tool, and a tool without an output schema. Tests cover every row of the mapping table, every exit code, `--input` merging, `--all`, `tools`, help and completion output.
+- **Fake server:** the SDK’s in-memory transport with tools whose schemas cover the hard cases seen in real servers: string-or-object `list`, `$ref` with if/then/else, arrays of objects, a property named `type`, a paginated tool, an `isError` tool, and a tool without an output schema. Tests cover every row of the mapping table, every exit code, `--input` merging, `--all`, `tools`, help and completion output.
 - **Process tests:** a small stdio server binary built in the tests checks timeout, Ctrl-C, a closed stdout and a server that dies mid-call, each against its exit code.
-- **Fixture:** Things’ `tools/list` saved from the Studio into `testdata/`, with a golden test of the flags each tool gets. A Things update that changes the mapping shows up as a diff.
-- **On the Studio:** reads freely; writes only to create and then delete one clearly labelled test to-do. Also measured: cached `--help` and TAB times, and behavior with Things.app quit.
+- **Fixture:** the `tools/list` of `@modelcontextprotocol/server-everything` saved into `testdata/`, with a golden test of the flags each tool gets. A change to the mapping shows up as a diff.
 
 ## Open questions
 
 These are left for later versions, with the direction agreed so far.
 
-1. **Interactive TUIs.** Proposed: Rex plugins and scripts shell out to `things` for one-off calls and periodic refreshes. When a TUI needs a call per keystroke, add a `stream` mode: one session, JSON requests on stdin and results on stdout, one per line. The alternative is the in-process TypeScript client from dotfiles#1210 for interactive views.
+1. **Interactive TUIs.** Proposed: plugins and scripts shell out to a wrapper for one-off calls and periodic refreshes. When a TUI needs a call per keystroke, add a `stream` mode: one session, JSON requests on stdin and results on stdout, one per line.
 2. **HTTP calls and the cache.** Proposed: decide once HTTP latency is measured whether a call may trust a recent cache entry and skip `tools/list`.
-3. **Completing live values** like project names. Proposed: later, through a wrapper option that names a tool call.
+3. **Completing live values** like record names. Proposed: later, through a wrapper option that names a tool call.

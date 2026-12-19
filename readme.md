@@ -5,7 +5,7 @@
 mcpx reads a server's tool list and turns each tool into a subcommand and each top-level input property into a flag, so nothing about a server is built in. Every result is JSON on stdout.
 
 ```sh
-mcpx --name things /Applications/Things3.app/Contents/MacOS/thingscli mcp -- get-list-contents --list today
+mcpx npx -y @modelcontextprotocol/server-everything -- get-sum --a 2 --b 3
 ```
 
 The design and the reasons behind it are in [docs/design.md](docs/design.md).
@@ -13,10 +13,8 @@ The design and the reasons behind it are in [docs/design.md](docs/design.md).
 ## Installing
 
 ```sh
-GOPRIVATE=github.com/bendrucker/mcpx go install github.com/bendrucker/mcpx@latest
+go install github.com/bendrucker/mcpx@latest
 ```
-
-GOPRIVATE makes go fetch the module with git, which it needs while the repo is private.
 
 ## Usage
 
@@ -31,18 +29,17 @@ Bind a server to a name with a wrapper script:
 
 ```sh
 #!/bin/sh
-exec mcpx --name things /Applications/Things3.app/Contents/MacOS/thingscli mcp -- "$@"
+exec mcpx --name everything npx -y @modelcontextprotocol/server-everything -- "$@"
 ```
 
 Then:
 
 ```sh
-things --help                                    # the server's tools
-things get-list-contents --help                  # one tool's flags
-things get-list-contents --list today
-things --all find-items --types to-do            # every page, one JSON line each
-things --input - create-or-update-items < ops.json
-things tools                                     # tools, schemas and flags as JSON
+everything --help                         # the server's tools
+everything get-sum --help                 # one tool's flags
+everything get-sum --a 2 --b 3
+everything --input - echo < input.json    # the whole input as JSON
+everything tools                          # tools, schemas and flags as JSON
 ```
 
 ### Call options
@@ -95,7 +92,7 @@ Help and completion read a cached copy of the server's tool list, so they don't 
 Completion scripts come from the wrapper and never go stale, because they ask mcpx on every TAB:
 
 ```sh
-things completion zsh > "${fpath[1]}/_things"
+everything completion zsh > "${fpath[1]}/_everything"
 ```
 
 bash and fish work the same way.

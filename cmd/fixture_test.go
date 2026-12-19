@@ -17,22 +17,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-var update = flag.Bool("update", false, "rewrite testdata/things.golden")
+var update = flag.Bool("update", false, "rewrite testdata/everything.golden")
 
-// thingsTools is Things 3.26's real tool list, saved from thingscli mcp.
-func thingsTools(t *testing.T) *cache.Entry {
+// everythingTools is the tool list of the MCP reference server,
+// @modelcontextprotocol/server-everything 2.5.0.
+func everythingTools(t *testing.T) *cache.Entry {
 	t.Helper()
-	data, err := os.ReadFile("testdata/things-tools.json")
+	data, err := os.ReadFile("testdata/everything-tools.json")
 	require.NoError(t, err)
 	var tools []*mcp.Tool
 	require.NoError(t, json.Unmarshal(data, &tools))
-	return &cache.Entry{Format: cache.Format, Server: &mcp.Implementation{Name: "Things", Version: "3.26"}, Tools: tools}
+	return &cache.Entry{Format: cache.Format, Server: &mcp.Implementation{Name: "mcp-servers/everything", Version: "2.5.0"}, Tools: tools}
 }
 
-// TestThingsFlags pins the commands and flags made from Things' tool list, so a change to
-// the mapping, or a Things update saved into the fixture, shows up as a diff.
-func TestThingsFlags(t *testing.T) {
-	entry := thingsTools(t)
+// TestFixtureFlags pins the commands and flags made from the fixture's tool list, so a
+// change to the mapping, or a server update saved into the fixture, shows up as a diff.
+func TestFixtureFlags(t *testing.T) {
+	entry := everythingTools(t)
 	names := make([]string, len(entry.Tools))
 	for i, tool := range entry.Tools {
 		names[i] = tool.Name
@@ -64,7 +65,7 @@ func TestThingsFlags(t *testing.T) {
 	}
 	got := b.String()
 
-	const path = "testdata/things.golden"
+	const path = "testdata/everything.golden"
 	if *update {
 		require.NoError(t, os.WriteFile(path, []byte(got), 0o644))
 	}
@@ -73,10 +74,10 @@ func TestThingsFlags(t *testing.T) {
 	assert.Equal(t, string(want), got, "flags differ from %s; rerun with -update and review the diff", path)
 }
 
-// TestThingsHelp builds the command tree from Things' tool list and renders every tool's
+// TestFixtureHelp builds the command tree from the fixture's tool list and renders every tool's
 // help, which catches flag collisions cobra would panic on.
-func TestThingsHelp(t *testing.T) {
-	entry := thingsTools(t)
+func TestFixtureHelp(t *testing.T) {
+	entry := everythingTools(t)
 	names := make([]string, len(entry.Tools))
 	for i, tool := range entry.Tools {
 		names[i] = tool.Name
@@ -85,12 +86,12 @@ func TestThingsHelp(t *testing.T) {
 		t.Run(original, func(t *testing.T) {
 			var out, errOut bytes.Buffer
 			co := callOptions{errors: "text"}
-			root := newRoot("things", entry, nil, &co, system{stdout: &out, stderr: &errOut})
+			root := newRoot("everything", entry, nil, &co, system{stdout: &out, stderr: &errOut})
 			root.SetArgs([]string{command, "--help"})
 			root.SetOut(&out)
 			root.SetErr(&errOut)
 			require.NoError(t, root.Execute())
-			assert.Contains(t, out.String(), "things "+command)
+			assert.Contains(t, out.String(), "everything "+command)
 		})
 	}
 }

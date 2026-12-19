@@ -1,0 +1,71 @@
+close-windows
+  --windows string repeatable required
+collapse-todo
+  --window string
+create-next-copies-of-repeating-items
+  --items json repeatable required
+create-or-update-items
+  --dry-run boolean
+  --items json repeatable required
+delete-items
+  --dry-run boolean
+  --items json repeatable required
+duplicate-items
+  --items json repeatable required
+expand-todo
+  --todo string required
+  --window string
+find-items
+  --archived boolean
+  --checklist-items string
+  --cursor string
+  --deadline string
+  --ids string repeatable
+  --notes string
+  --parent json
+  --status string repeatable [open completed canceled]
+  --tags string repeatable
+  --title string
+  --types string repeatable [to-do project heading area tag]
+  --when string repeatable
+get-list-contents
+  --cursor string
+  --list string|json required [inbox today tomorrow upcoming anytime someday later-projects logbook trash deadlines repeating sidebar tags]
+get-settings
+get-things-cloud-status
+get-window-contents
+  --cursor string
+  --visible-only boolean
+  --window string
+get-windows
+open-window
+reorder-items
+  --items json repeatable required
+  --list string|json [inbox today tomorrow upcoming anytime someday sidebar tags]
+  --position string|json required [top bottom]
+reveal-items
+  --items json repeatable required
+  --window string
+screenshot-window
+  --window string
+set-selection
+  --items json repeatable
+  --window string
+set-settings
+  --appearance string [automatic light dark]
+  --badge-count string [none deadlinesOnly today todayAndInbox]
+  --group-today-by-list boolean
+  --move-completed-to-logbook string [immediately daily manually]
+  --text-size integer
+set-sidebar-collapsed
+  --collapsed boolean required
+  --window string
+set-window-frame
+  --frame json required
+  --screen integer
+  --window string
+show-list
+  --filtering-tags string repeatable
+  --list string|json [inbox today tomorrow upcoming anytime someday later-projects logbook trash deadlines repeating]
+  --search string
+  --window string

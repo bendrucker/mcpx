@@ -17,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The fake server's schemas copy the shapes in Things 3.26's tool list: a string-or-object
+// The fake server's schemas cover shapes seen in real servers: a string-or-object
 // list, arrays of anyOf strings, $ref'd if/then/else items, and a property named type.
 const listSchema = `{
   "type": "object", "additionalProperties": false, "required": ["list"],
@@ -104,7 +104,7 @@ func newFake(t *testing.T) *fake {
 			StructuredContent: map[string]any{"args": args},
 		}, nil
 	}
-	add("GetListContents", listSchema, echoOutput, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	add("ListItems", listSchema, echoOutput, func(_ context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		var args struct{ Cursor string }
 		_ = json.Unmarshal(req.Params.Arguments, &args)
 		page := map[string]any{"items": []any{"first"}, "nextCursor": "p2"}
@@ -113,8 +113,8 @@ func newFake(t *testing.T) *fake {
 		}
 		return &mcp.CallToolResult{StructuredContent: page, Content: []mcp.Content{&mcp.TextContent{Text: "{}"}}}, nil
 	})
-	add("FindItems", findSchema, echoOutput, echo)
-	add("CreateOrUpdateItems", createSchema, echoOutput, echo)
+	add("SearchItems", findSchema, echoOutput, echo)
+	add("SaveItems", createSchema, echoOutput, echo)
 	add("Tools", `{"type": "object"}`, echoOutput, echo)
 	add("SayHello", `{"type": "object"}`, "", func(context.Context, *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "hello"}}}, nil
@@ -200,41 +200,41 @@ func TestCall(t *testing.T) {
 		Args   []string
 		Stdout string
 	}{
-		{Name: "string branch", Args: []string{"get-list-contents", "--list", "today"}, Stdout: `{"items":["first"],"nextCursor":"p2"}`},
-		{Name: "original names", Args: []string{"GetListContents", "--list", "today"}, Stdout: `{"items":["first"],"nextCursor":"p2"}`},
+		{Name: "string branch", Args: []string{"list-items", "--list", "today"}, Stdout: `{"items":["first"],"nextCursor":"p2"}`},
+		{Name: "original names", Args: []string{"ListItems", "--list", "today"}, Stdout: `{"items":["first"],"nextCursor":"p2"}`},
 		{
 			Name:   "repeatable arrays",
-			Args:   []string{"find-items", "--ids", "a", "--ids", "b,c", "--when", "2026-12-18", "--types", "to-do"},
+			Args:   []string{"search-items", "--ids", "a", "--ids", "b,c", "--when", "2026-12-18", "--types", "to-do"},
 			Stdout: `{"args":{"ids":["a","b,c"],"types":["to-do"],"when":["2026-12-18"]}}`,
 		},
-		{Name: "object as JSON", Args: []string{"find-items", "--parent", `{"type":"project","id":"X"}`}, Stdout: `{"args":{"parent":{"id":"X","type":"project"}}}`},
-		{Name: "integer kept exact", Args: []string{"find-items", "--limit", "9007199254740993"}, Stdout: `{"args":{"limit":9007199254740993}}`},
-		{Name: "integer in a form JSON lacks", Args: []string{"find-items", "--limit", "+007"}, Stdout: `{"args":{"limit":7}}`},
-		{Name: "bare boolean", Args: []string{"find-items", "--archived"}, Stdout: `{"args":{"archived":true}}`},
-		{Name: "boolean false", Args: []string{"find-items", "--archived=false"}, Stdout: `{"args":{"archived":false}}`},
-		{Name: "properties named like call options", Args: []string{"find-items", "--input", "x", "--raw", "y"}, Stdout: `{"args":{"input":"x","raw":"y"}}`},
+		{Name: "object as JSON", Args: []string{"search-items", "--parent", `{"type":"project","id":"X"}`}, Stdout: `{"args":{"parent":{"id":"X","type":"project"}}}`},
+		{Name: "integer kept exact", Args: []string{"search-items", "--limit", "9007199254740993"}, Stdout: `{"args":{"limit":9007199254740993}}`},
+		{Name: "integer in a form JSON lacks", Args: []string{"search-items", "--limit", "+007"}, Stdout: `{"args":{"limit":7}}`},
+		{Name: "bare boolean", Args: []string{"search-items", "--archived"}, Stdout: `{"args":{"archived":true}}`},
+		{Name: "boolean false", Args: []string{"search-items", "--archived=false"}, Stdout: `{"args":{"archived":false}}`},
+		{Name: "properties named like call options", Args: []string{"search-items", "--input", "x", "--raw", "y"}, Stdout: `{"args":{"input":"x","raw":"y"}}`},
 		{
 			Name:   "input from stdin with flag override",
 			Stdin:  `{"items":[{"operation":"create"}],"dryRun":false}`,
-			Args:   []string{"--input", "-", "create-or-update-items", "--dry-run"},
+			Args:   []string{"--input", "-", "save-items", "--dry-run"},
 			Stdout: `{"args":{"dryRun":true,"items":[{"operation":"create"}]}}`,
 		},
 		{
 			Name:   "repeated JSON objects",
-			Args:   []string{"create-or-update-items", "--items", `{"operation":"create"}`, "--items", `{"operation":"update","id":"1"}`},
+			Args:   []string{"save-items", "--items", `{"operation":"create"}`, "--items", `{"operation":"update","id":"1"}`},
 			Stdout: `{"args":{"items":[{"operation":"create"},{"id":"1","operation":"update"}]}}`,
 		},
 		{Name: "no structured content prints content", Args: []string{"say-hello"}, Stdout: `[{"type":"text","text":"hello"}]`},
 		{Name: "reserved name keeps original", Args: []string{"Tools"}, Stdout: `{"args":{}}`},
-		{Name: "property named help via input", Args: []string{"--input", `{"help":"x"}`, "find-items"}, Stdout: `{"args":{"help":"x"}}`},
+		{Name: "property named help via input", Args: []string{"--input", `{"help":"x"}`, "search-items"}, Stdout: `{"args":{"help":"x"}}`},
 		{
 			Name:   "all pages",
-			Args:   []string{"--all", "get-list-contents", "--list", "today"},
+			Args:   []string{"--all", "list-items", "--list", "today"},
 			Stdout: "{\"items\":[\"first\"],\"nextCursor\":\"p2\"}\n{\"items\":[\"second\"]}",
 		},
 		{
 			Name:   "call options with values",
-			Args:   []string{"--timeout=5s", "--errors", "json", "get-list-contents", "--list", "today"},
+			Args:   []string{"--timeout=5s", "--errors", "json", "list-items", "--list", "today"},
 			Stdout: `{"items":["first"],"nextCursor":"p2"}`,
 		},
 	}
@@ -258,16 +258,16 @@ func TestCall_errors(t *testing.T) {
 		{Name: "tool error", Args: []string{"fail"}, Code: exitTool, Stderr: "list must be one of inbox, today"},
 		{Name: "unknown tool", Args: []string{"nope"}, Code: exitUsage, Stderr: `unknown tool "nope"`},
 		{Name: "unknown tool, direct", Args: []string{"--input", "{}", "Nope"}, Code: exitUsage, Stderr: "Nope"},
-		{Name: "unknown flag", Args: []string{"find-items", "--nope", "x"}, Code: exitUsage, Stderr: "unknown flag: --nope"},
-		{Name: "unknown call option", Args: []string{"--nope", "find-items"}, Code: exitUsage, Stderr: "unknown flag: --nope"},
-		{Name: "bad integer", Args: []string{"find-items", "--limit", "x"}, Code: exitUsage, Stderr: "not an integer"},
-		{Name: "bad JSON", Args: []string{"find-items", "--parent", "{"}, Code: exitUsage, Stderr: "invalid JSON"},
-		{Name: "bad input", Args: []string{"--input", "[1]", "find-items"}, Code: exitUsage, Stderr: "--input"},
-		{Name: "call option after tool name", Args: []string{"get-list-contents", "--all", "--list", "today"}, Code: exitUsage, Stderr: "unknown flag: --all"},
-		{Name: "positional", Args: []string{"get-list-contents", "today"}, Code: exitUsage, Stderr: "takes no arguments"},
-		{Name: "all without cursor", Args: []string{"--all", "find-items"}, Code: exitUsage, Stderr: "takes no cursor"},
-		{Name: "bad timeout", Args: []string{"--timeout", "soon", "find-items"}, Code: exitUsage, Stderr: "--timeout"},
-		{Name: "bad errors format", Args: []string{"--errors", "yaml", "find-items"}, Code: exitUsage, Stderr: "--errors"},
+		{Name: "unknown flag", Args: []string{"search-items", "--nope", "x"}, Code: exitUsage, Stderr: "unknown flag: --nope"},
+		{Name: "unknown call option", Args: []string{"--nope", "search-items"}, Code: exitUsage, Stderr: "unknown flag: --nope"},
+		{Name: "bad integer", Args: []string{"search-items", "--limit", "x"}, Code: exitUsage, Stderr: "not an integer"},
+		{Name: "bad JSON", Args: []string{"search-items", "--parent", "{"}, Code: exitUsage, Stderr: "invalid JSON"},
+		{Name: "bad input", Args: []string{"--input", "[1]", "search-items"}, Code: exitUsage, Stderr: "--input"},
+		{Name: "call option after tool name", Args: []string{"list-items", "--all", "--list", "today"}, Code: exitUsage, Stderr: "unknown flag: --all"},
+		{Name: "positional", Args: []string{"list-items", "today"}, Code: exitUsage, Stderr: "takes no arguments"},
+		{Name: "all without cursor", Args: []string{"--all", "search-items"}, Code: exitUsage, Stderr: "takes no cursor"},
+		{Name: "bad timeout", Args: []string{"--timeout", "soon", "search-items"}, Code: exitUsage, Stderr: "--timeout"},
+		{Name: "bad errors format", Args: []string{"--errors", "yaml", "search-items"}, Code: exitUsage, Stderr: "--errors"},
 		{Name: "timeout", Args: []string{"--timeout", "50ms", "slow"}, Code: exitTimeout, Stderr: "timed out"},
 	}
 
@@ -293,7 +293,7 @@ func TestCall_jsonErrors(t *testing.T) {
 	assert.Equal(t, exitTool, r.code)
 	assert.JSONEq(t, `{"kind":"tool","message":"list must be one of inbox, today"}`, r.stderr)
 
-	r = invoke(t, "", "--errors", "json", "find-items", "--limit", "x")
+	r = invoke(t, "", "--errors", "json", "search-items", "--limit", "x")
 	assert.Equal(t, exitUsage, r.code)
 	assert.Contains(t, r.stderr, `"kind":"usage"`)
 }
@@ -320,41 +320,41 @@ func TestCall_closedStdout(t *testing.T) {
 func TestCache(t *testing.T) {
 	h := newHarness(t)
 
-	r := h.invoke("", "get-list-contents", "--help")
+	r := h.invoke("", "list-items", "--help")
 	require.Equal(t, exitOK, r.code)
 	assert.Equal(t, 1, h.dials, "help with nothing cached reads the server")
 
 	h.invoke("", "--help")
-	h.invoke("", "__complete", "get-list-contents", "--list", "")
+	h.invoke("", "__complete", "list-items", "--list", "")
 	assert.Equal(t, 1, h.dials, "help and completion answer from the cache")
 
 	h.invoke("", "--refresh", "--help")
 	assert.Equal(t, 2, h.dials, "--refresh reads the server")
 
 	before := h.fake.count("tools/list")
-	h.invoke("", "get-list-contents", "--list", "today")
+	h.invoke("", "list-items", "--list", "today")
 	assert.Equal(t, before+1, h.fake.count("tools/list"), "a call reads the live tool list")
 
 	before = h.fake.count("tools/list")
-	r = h.invoke("", "--input", `{"list":"today"}`, "GetListContents")
+	r = h.invoke("", "--input", `{"list":"today"}`, "ListItems")
 	require.Equal(t, exitOK, r.code, r.stderr)
 	assert.Equal(t, before, h.fake.count("tools/list"), "--input with an original name needs no tool list")
 
-	r = h.invoke("", "--input", `{"list":"today"}`, "get-list-contents")
+	r = h.invoke("", "--input", `{"list":"today"}`, "list-items")
 	require.Equal(t, exitOK, r.code, r.stderr)
 	assert.Equal(t, before+1, h.fake.count("tools/list"), "a command name is mapped with the live list")
 }
 
 func TestCache_newTool(t *testing.T) {
 	h := newHarness(t)
-	stale := &cache.Entry{Format: cache.Format, Tools: []*mcp.Tool{{Name: "FindItems", InputSchema: map[string]any{"type": "object"}}}}
+	stale := &cache.Entry{Format: cache.Format, Tools: []*mcp.Tool{{Name: "SearchItems", InputSchema: map[string]any{"type": "object"}}}}
 	require.NoError(t, cache.Write(h.cache, "fake", stale))
 
-	r := h.invoke("", "find-items", "--help")
+	r := h.invoke("", "search-items", "--help")
 	require.Equal(t, exitOK, r.code)
 	assert.Equal(t, 0, h.dials)
 
-	r = h.invoke("", "get-list-contents", "--help")
+	r = h.invoke("", "list-items", "--help")
 	require.Equal(t, exitOK, r.code)
 	assert.Equal(t, 1, h.dials, "help for a tool missing from the cache reads the server")
 	assert.Contains(t, r.stdout, "--list")
@@ -367,11 +367,11 @@ func TestClassifyArgs(t *testing.T) {
 		Args  []string
 		Route route
 	}{
-		{Name: "help after tool", Args: []string{"find-items", "--help"}, Route: routeHelp},
-		{Name: "help as a flag value", Args: []string{"find-items", "--title", "--help"}, Route: routeCall},
-		{Name: "help after a flag with =", Args: []string{"find-items", "--title=x", "-h"}, Route: routeHelp},
-		{Name: "help after --", Args: []string{"find-items", "--", "--help"}, Route: routeCall},
-		{Name: "boolean option value", Args: []string{"--refresh=1", "find-items"}, Route: routeCall},
+		{Name: "help after tool", Args: []string{"search-items", "--help"}, Route: routeHelp},
+		{Name: "help as a flag value", Args: []string{"search-items", "--title", "--help"}, Route: routeCall},
+		{Name: "help after a flag with =", Args: []string{"search-items", "--title=x", "-h"}, Route: routeHelp},
+		{Name: "help after --", Args: []string{"search-items", "--", "--help"}, Route: routeCall},
+		{Name: "boolean option value", Args: []string{"--refresh=1", "search-items"}, Route: routeCall},
 		{Name: "input with a reserved name", Args: []string{"--input", "{}", "tools"}, Route: routeDirect},
 		{Name: "tools", Args: []string{"tools"}, Route: routeTools},
 		{Name: "completion script", Args: []string{"completion", "zsh"}, Route: routeCompletion},
@@ -409,9 +409,9 @@ func TestCompletion(t *testing.T) {
 
 	r = h.invoke("", "__complete", "")
 	assert.Equal(t, 1, h.dials, "a TAB with nothing cached reads the server once")
-	assert.Contains(t, r.stdout, "get-list-contents\tGetListContents does a thing.")
+	assert.Contains(t, r.stdout, "list-items\tListItems does a thing.")
 
-	r = h.invoke("", "__complete", "get-list-contents", "--list", "")
+	r = h.invoke("", "__complete", "list-items", "--list", "")
 	assert.Contains(t, r.stdout, "inbox\ntoday\n:4")
 	assert.Equal(t, 1, h.dials)
 
@@ -438,7 +438,7 @@ func TestTools(t *testing.T) {
 	assert.Equal(t, "Tools", out.Tools[0].Command)
 
 	for _, tool := range out.Tools {
-		if tool.Name == "GetListContents" {
+		if tool.Name == "ListItems" {
 			assert.Equal(t, []toolFlag{
 				{Flag: "--cursor", Property: "cursor", Kind: "string"},
 				{Flag: "--list", Property: "list", Kind: "string|json", Enum: []string{"inbox", "today"}, Required: true},
@@ -446,33 +446,33 @@ func TestTools(t *testing.T) {
 		}
 	}
 
-	r = invoke(t, "", "tools", "find-items")
-	assert.Contains(t, r.stdout, `"name":"FindItems"`)
+	r = invoke(t, "", "tools", "search-items")
+	assert.Contains(t, r.stdout, `"name":"SearchItems"`)
 	assert.Contains(t, r.stdout, `"property":"help","kind":"string"`, "a property with no flag is still listed")
 }
 
 func TestHelp(t *testing.T) {
-	r := invoke(t, "", "get-list-contents", "--help")
+	r := invoke(t, "", "list-items", "--help")
 	for _, want := range []string{"--list string|json", "One of: inbox, today.", "Required.", "--cursor string"} {
 		assert.Contains(t, r.stdout, want)
 	}
 
 	r = invoke(t, "", "--help")
-	assert.Contains(t, r.stdout, "find-items")
-	assert.Contains(t, r.stdout, "FindItems does a thing.")
+	assert.Contains(t, r.stdout, "search-items")
+	assert.Contains(t, r.stdout, "SearchItems does a thing.")
 	assert.NotContains(t, r.stdout, "More detail", "the tool list shows only the first sentence")
 
-	r = invoke(t, "", "find-items", "--help")
+	r = invoke(t, "", "search-items", "--help")
 	assert.Equal(t, exitOK, r.code)
 	assert.Contains(t, r.stdout, "--limit", "a property named help must not replace --help")
 }
 
 func TestParseOptions(t *testing.T) {
-	opts, err := parseOptions([]string{"--name=things", "/bin/thingscli", "mcp", "--", "get-list-contents"})
+	opts, err := parseOptions([]string{"--name=notes", "/bin/notes-server", "mcp", "--", "list-items"})
 	require.NoError(t, err)
-	assert.Equal(t, "things", opts.name)
-	assert.Equal(t, []string{"/bin/thingscli", "mcp"}, opts.server)
-	assert.Equal(t, []string{"get-list-contents"}, opts.rest)
+	assert.Equal(t, "notes", opts.name)
+	assert.Equal(t, []string{"/bin/notes-server", "mcp"}, opts.server)
+	assert.Equal(t, []string{"list-items"}, opts.rest)
 
 	opts, err = parseOptions([]string{"--sep", "::", "npx", "-y", "srv", "--", "x", "::", "tool"})
 	require.NoError(t, err)
@@ -490,7 +490,7 @@ func TestParseOptions_invalid(t *testing.T) {
 func TestRun_serverFailure(t *testing.T) {
 	var out, errOut bytes.Buffer
 	sys := system{stdin: strings.NewReader(""), stdout: &out, stderr: &errOut, getenv: func(string) string { return "" }, endpoint: stdio}
-	code := run(context.Background(), []string{"/nonexistent/server", "--", "find-items"}, sys)
+	code := run(context.Background(), []string{"/nonexistent/server", "--", "search-items"}, sys)
 	assert.Equal(t, exitNotSent, code)
 	assert.Contains(t, errOut.String(), "/nonexistent/server")
 }

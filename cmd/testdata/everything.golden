@@ -1,0 +1,54 @@
+echo
+  --message string required
+get-annotated-message
+  --include-image boolean
+  --message-type string required [error success debug]
+get-env
+get-header-params
+  --region string required
+  --repeat integer
+get-resource-links
+  --count number
+get-resource-reference
+  --resource-id number
+  --resource-type string [Text Blob]
+get-roots-list
+get-structured-content
+  --location string required [New York Chicago Los Angeles]
+get-sum
+  --a number required
+  --b number required
+get-tiny-image
+gzip-file-as-resource
+  --data string
+  --name string
+  --output-type string [resourceLink resource]
+simulate-research-query
+  --ambiguous boolean
+  --topic string required
+trigger-elicitation-request
+trigger-elicitation-request-async
+trigger-event
+  --kind string [event error terminate]
+  --message string
+  --severity string [info warning error]
+trigger-list-changed
+  --list string required [tools prompts resources]
+trigger-log-messages
+trigger-long-running-operation
+  --duration number
+  --steps number
+trigger-multi-step-elicitation
+trigger-resource-update
+  --uri string required
+trigger-sampling-request
+  --max-tokens number
+  --prompt string required
+trigger-sampling-request-async
+  --max-tokens number
+  --prompt string required
+trigger-url-elicitation
+  --elicitation-id string
+  --error-path boolean
+  --message string
+  --url string required

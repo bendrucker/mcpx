@@ -10,7 +10,7 @@ import (
 
 func TestKebab(t *testing.T) {
 	cases := map[string]string{
-		"GetListContents": "get-list-contents",
+		"GetFileContents": "get-file-contents",
 		"dryRun":          "dry-run",
 		"getURLList":      "get-url-list",
 		"snake_case":      "snake-case",

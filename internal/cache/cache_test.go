@@ -15,13 +15,13 @@ func TestWriteRead(t *testing.T) {
 	dir := t.TempDir()
 	assert.Nil(t, Read(dir, "k"))
 
-	e := &Entry{Format: Format, Mcpx: "dev", Server: &mcp.Implementation{Name: "Things", Version: "3.26"}, Tools: []*mcp.Tool{{Name: "FindItems"}}}
+	e := &Entry{Format: Format, Mcpx: "dev", Server: &mcp.Implementation{Name: "Example", Version: "1.0"}, Tools: []*mcp.Tool{{Name: "SearchItems"}}}
 	require.NoError(t, Write(dir, "k", e))
 
 	got := Read(dir, "k")
 	require.NotNil(t, got)
-	assert.Equal(t, "Things", got.Server.Name)
-	assert.Equal(t, "FindItems", got.Tools[0].Name)
+	assert.Equal(t, "Example", got.Server.Name)
+	assert.Equal(t, "SearchItems", got.Tools[0].Name)
 
 	entries, err := os.ReadDir(dir)
 	require.NoError(t, err)

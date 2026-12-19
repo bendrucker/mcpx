@@ -6,7 +6,7 @@ import (
 )
 
 // Kebab converts a PascalCase, camelCase or snake_case name to kebab-case:
-// GetListContents -> get-list-contents, dryRun -> dry-run, getURLList -> get-url-list.
+// GetFileContents -> get-file-contents, dryRun -> dry-run, getURLList -> get-url-list.
 func Kebab(name string) string {
 	runes := []rune(name)
 	var b strings.Builder

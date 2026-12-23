@@ -4,10 +4,41 @@ on:
     branches: [main]
   pull_request:
 jobs:
+  # macOS runners are scarce, so a pull request that changes only docs or other
+  # workflows skips them. A push to main repeats what its pull request ran, so
+  # there macOS runs only to save a cache for new modules.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      macos: ${{ steps.decide.outputs.macos }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Decide whether the macOS tests run
+        id: decide
+        env:
+          # A pull request checks out its merge commit, whose first parent is main.
+          BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+        run: |
+          changed="$(git diff --name-only --no-renames "$BASE" HEAD)"
+          echo "$changed"
+          macos=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if grep -qE '^go\.(mod|sum)$' <<< "$changed"; then macos=true; fi
+          elif grep -qE '^\.github/workflows/test\.yaml$' <<< "$changed" ||
+            grep -qvE '\.md$|^docs/|^\.github/' <<< "$changed"; then
+            macos=true
+          fi
+          echo "macos=$macos" >> "$GITHUB_OUTPUT"
+
   test:
+    needs: changes
+    # Anything but a clear no tests on macOS, including a changes job that failed.
+    if: ${{ !cancelled() }}
     strategy:
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.changes.outputs.macos == 'false' && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
